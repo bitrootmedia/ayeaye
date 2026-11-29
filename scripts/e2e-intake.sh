@@ -168,6 +168,27 @@ ok "the comment carries the token's name" \
 ok "a read token may not commit" \
   "$(tool $RTOK intake_commit "$CARGS" | grep -c "read-only")" "1"
 
+echo "== your own rules: organisations left out, instructions kept"
+putrules(){ curl -s -b /tmp/ina.jar -H 'Content-Type: application/json' -X PUT $B/api/intake/rules -d "$1"; }
+R=$(putrules "{\"instructions\":\"Invoices go to the Bakery.\",\"ignored_organisation_ids\":[\"$ORG3\",\"$(python3 -c 'import uuid;print(uuid.uuid4())')\"]}")
+ok "the instructions are kept"      "$(echo "$R" | j "d['instructions']")" "Invoices go to the Bakery."
+ok "olga's is switched off"         "$(echo "$R" | j "[o['ignored'] for o in d['organisations'] if o['id']=='$ORG3'][0]")" "True"
+ok "an id she isn't in changes nothing" "$(echo "$R" | j "len(d['organisations'])")" "3"
+P4=$(post /tmp/ina.jar $B/api/intake/propose "$BODY")
+ok "a switched-off organisation isn't offered" \
+  "$(echo "$P4" | j "sum(o['id']=='$ORG3' for o in d['organisations'])")" "0"
+ok "nor searched for matches" \
+  "$(echo "$P4" | j "sum(c['organisation_id']=='$ORG3' for i in d['items'] for c in i['candidates'])")" "0"
+ok "olga's own rules are her own" \
+  "$(curl -s -b /tmp/ino.jar $B/api/intake/rules | j "d['instructions']")" ""
+putrules "{\"instructions\":\"\",\"ignored_organisation_ids\":[\"$ORG1\",\"$ORG2\",\"$ORG3\"]}" >/dev/null
+ok "everything switched off says how to fix it" \
+  "$(post /tmp/ina.jar $B/api/intake/propose "$BODY" | j "'under Rules' in d['detail']")" "True"
+R=$(putrules '{"instructions":"","ignored_organisation_ids":[]}')
+ok "and back on"                    "$(echo "$R" | j "sum(o['ignored'] for o in d['organisations']), d['instructions']")" "0 "
+ok "rules past the limit are 422" \
+  "$(code -b /tmp/ina.jar -H 'Content-Type: application/json' -X PUT $B/api/intake/rules -d "{\"instructions\":\"$(python3 -c 'print("x"*4001)')\"}")" "422"
+
 echo "== refusals"
 ok "empty text is 422"              "$(code -b /tmp/ina.jar -X POST -H 'Content-Type: application/json' $B/api/intake/propose -d '{"text":"  \n "}')" "422"
 ok "an unknown action is 422"       "$(code -b /tmp/ina.jar -X POST -H 'Content-Type: application/json' $B/api/intake/commit -d "{\"rows\":[{\"action\":\"delete\",\"organisation_id\":\"$ORG1\"}]}")" "422"

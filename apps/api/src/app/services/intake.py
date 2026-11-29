@@ -68,10 +68,17 @@ from difflib import SequenceMatcher
 
 from fastapi import HTTPException
 from fastapi import status as http_status
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import IntakeMention, OrganisationMember, Project, Task, User
+from app.models import (
+    IntakeMention,
+    Organisation,
+    OrganisationMember,
+    Project,
+    Task,
+    User,
+)
 from app.models.intake import MAX_LINE_LENGTH
 from app.models.organisation import STATUS_ACTIVE
 from app.models.task import PRIORITIES, PRIORITY_NORMAL
@@ -121,6 +128,10 @@ MEMBERS_SHOWN = 60
 DESCRIPTION_SHOWN = 400
 
 ACTIONS = ("create", "comment", "mention")
+
+# The person's own rules, as sent to the model. Enough for a page of them;
+# past it, the rules start to crowd out the list they're about.
+MAX_INSTRUCTIONS = 4000
 
 
 # --- pure: reading the paste ------------------------------------------------------
@@ -494,6 +505,10 @@ async def options_for(db: AsyncSession, user: User) -> list[OrgOption]:
         if org.suspended_at is not None:
             continue
         ctx = await orgs_service.context_for(db, org.id, user)
+        if ctx.membership.intake_ignored:
+            # Left out on purpose: not offered, not searched, not shown to
+            # the model — as if this person weren't in it, for intake only.
+            continue
         rows = (
             await db.execute(
                 access.visible_projects_stmt(user_id=user.id, org_id=org.id, org_role=ctx.role)
@@ -896,8 +911,25 @@ def fold_continuations(proposals: list[Proposal]) -> list[Proposal]:
     return out
 
 
+def system_prompt(instructions: str | None) -> str:
+    """The fixed prompt, plus the person's own rules when they have any.
+    Pure. Their rules come after the format, framed as theirs, so "ignore
+    anything about the old shop" is followed and "answer in prose" can't
+    undo the JSON the rest of this module depends on."""
+    rules = (instructions or "").strip()
+    if not rules:
+        return SYSTEM_PROMPT
+    return (
+        f"{SYSTEM_PROMPT}\n\n"
+        "The person has written their own rules for sorting. Follow them wherever they "
+        "apply — they know their work better than the descriptions do — but always answer "
+        "in the JSON shape above, one entry per item. Their rules:\n"
+        f"<rules>\n{rules[:MAX_INSTRUCTIONS]}\n</rules>"
+    )
+
+
 async def _ask_model(
-    proposals: list[Proposal], options: list[OrgOption]
+    proposals: list[Proposal], options: list[OrgOption], instructions: str | None = None
 ) -> tuple[bool, str | None]:
     catalogue, aliases = build_catalogue(options)
     batches = [proposals[i : i + MODEL_BATCH] for i in range(0, len(proposals), MODEL_BATCH)]
@@ -908,7 +940,8 @@ async def _ask_model(
         )
         for batch in batches
     ]
-    answers = await asyncio.gather(*(llm.complete_json(SYSTEM_PROMPT, p) for p in prompts))
+    system = system_prompt(instructions)
+    answers = await asyncio.gather(*(llm.complete_json(system, p) for p in prompts))
     placed, error = 0, None
     for data, reason in answers:
         if data is None:
@@ -947,9 +980,17 @@ async def propose(
         )
     options = await options_for(db, user)
     if not options:
+        everything_ignored = any(
+            ignored for _org, ignored in await memberships(db, user)
+        )
         raise HTTPException(
             status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="you aren't in any organisation to file tasks into",
+            detail=(
+                "every organisation you're in is switched off for intake — turn one back "
+                "on under Rules"
+                if everything_ignored
+                else "you aren't in any organisation to file tasks into"
+            ),
         )
     org_ids = [o.ctx.organisation.id for o in options]
     default_org = organisation_id if organisation_id in org_ids else org_ids[0]
@@ -966,7 +1007,7 @@ async def propose(
 
     ai, ai_error = False, None
     if llm.available():
-        ai, ai_error = await _ask_model(proposals, options)
+        ai, ai_error = await _ask_model(proposals, options, user.intake_instructions)
         proposals = fold_continuations(proposals)
 
     # A line that matched an existing task goes where that task is, whatever
@@ -980,6 +1021,59 @@ async def propose(
     return ProposalResult(
         items=proposals, options=options, ai=ai, ai_error=ai_error, semantic=vectors is not None
     )
+
+
+# --- the person's own rules ---------------------------------------------------------
+
+
+async def memberships(db: AsyncSession, user: User) -> list[tuple[Organisation, bool]]:
+    """Every organisation the caller is an active member of, and whether
+    they've left it out of intake. One statement."""
+    rows = (
+        await db.execute(
+            select(Organisation, OrganisationMember.intake_ignored)
+            .join(OrganisationMember, OrganisationMember.organisation_id == Organisation.id)
+            .where(
+                OrganisationMember.user_id == user.id,
+                OrganisationMember.status == STATUS_ACTIVE,
+            )
+            .order_by(Organisation.name)
+        )
+    ).all()
+    return [(org, bool(ignored)) for org, ignored in rows]
+
+
+async def save_rules(
+    db: AsyncSession,
+    user: User,
+    *,
+    instructions: str | None,
+    ignored_organisation_ids: set[uuid.UUID],
+) -> None:
+    """Replace the caller's rules. An id for an organisation they aren't in
+    is simply not theirs to set, and matches no row — nothing to refuse,
+    since the answer that follows lists what they *are* in."""
+    text = (instructions or "").strip()
+    if len(text) > MAX_INSTRUCTIONS:
+        raise HTTPException(
+            status_code=http_status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"keep the rules under {MAX_INSTRUCTIONS} characters",
+        )
+    user.intake_instructions = text or None
+    db.add(user)
+    await db.execute(
+        update(OrganisationMember)
+        .where(
+            OrganisationMember.user_id == user.id,
+            OrganisationMember.status == STATUS_ACTIVE,
+        )
+        .values(
+            intake_ignored=OrganisationMember.organisation_id.in_(ignored_organisation_ids)
+            if ignored_organisation_ids
+            else False
+        )
+    )
+    await db.commit()
 
 
 # --- commit -----------------------------------------------------------------------------

@@ -432,3 +432,12 @@ def test_a_rewritten_title_or_description_is_not_taken():
         aliases,
     )
     assert (proposal.title, proposal.description) == ("Order mooring lines", "12mm, two of them")
+
+
+def test_the_person_s_rules_ride_after_the_format_and_only_when_written():
+    assert intake.system_prompt(None) == intake.SYSTEM_PROMPT
+    assert intake.system_prompt("   ") == intake.SYSTEM_PROMPT
+    prompt = intake.system_prompt("Invoices always go to Finance.")
+    assert prompt.startswith(intake.SYSTEM_PROMPT)
+    assert "<rules>\nInvoices always go to Finance.\n</rules>" in prompt
+    assert "JSON" in prompt.split("<rules>")[0].split(intake.SYSTEM_PROMPT)[1]

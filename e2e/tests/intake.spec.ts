@@ -99,4 +99,32 @@ test.describe("Intake", () => {
       "The old ones chafed through at the masthead. Use the 10mm.",
     );
   });
+
+  test("rules are saved for next time, and switching every organisation off says how to fix it", async ({
+    page,
+  }) => {
+    await signUp(page, uniqueEmail("intake-rules"));
+    const org = `Sailloft ${Date.now()}`;
+    await createOrg(page, org);
+
+    await page.goto("/intake");
+    await page.getByRole("button", { name: "Rules" }).click();
+    const dialog = page.locator('[data-slot="dialog-content"]');
+    await dialog.getByLabel("Your rules, in your own words").fill("Sails go to the loft.");
+    await dialog.getByRole("checkbox", { name: `Sort into ${org}` }).click();
+    await dialog.getByRole("button", { name: "Save rules" }).click();
+    await expect(page.getByRole("heading", { name: "Rules saved", exact: true })).toBeVisible();
+
+    await page.reload();
+    await page.getByRole("button", { name: "Rules" }).click();
+    await expect(dialog.getByLabel("Your rules, in your own words")).toHaveValue(
+      "Sails go to the loft.",
+    );
+    await expect(dialog.getByRole("checkbox", { name: `Sort into ${org}` })).not.toBeChecked();
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+
+    await page.getByLabel("Your list").fill("Patch the genoa");
+    await page.getByRole("button", { name: "Sort into tasks" }).click();
+    await expect(page.getByText(/switched off for intake/)).toBeVisible();
+  });
 });

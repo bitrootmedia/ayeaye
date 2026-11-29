@@ -2521,6 +2521,10 @@ async def intake_propose(
     and one marked "LOOK AT IT" has been raised two or more times before
     through intake: say so to the person plainly.
 
+    The person's own intake rules (set on the `/intake` screen) apply here
+    too: organisations they switched off are left out, and their written
+    rules go to the language model.
+
     Then call `intake_commit` with the rows to do. The proposal is a guess:
     show it to the person and let them correct it before committing, unless
     they asked you to just file everything.

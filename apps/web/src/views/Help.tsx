@@ -270,6 +270,14 @@ export default function Help() {
               you already have, and says which it did.
             </p>
             <p>
+              <strong>Rules</strong>, at the top of the Intake screen, are yours alone and apply
+              every time you sort. Untick an organisation to leave it out completely — nothing
+              is filed there and nothing in it is matched. And write your own rules in plain
+              words (&ldquo;invoices go to Finance&rdquo;, &ldquo;ignore anything about the old
+              shop&rdquo;, &ldquo;Acme is a client, not the supplier&rdquo;): the AI reads them
+              with every list, alongside each organisation&rsquo;s description.
+            </p>
+            <p>
               Your own assistant can do the same over the API (see{" "}
               <a href="#api" className="underline underline-offset-2">
                 Your own assistant

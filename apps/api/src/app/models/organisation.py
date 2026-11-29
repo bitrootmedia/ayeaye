@@ -217,6 +217,14 @@ class OrganisationMember(Base):
         DateTime(timezone=True), nullable=True
     )
 
+    # Leave this organisation out of intake entirely: not proposed, not
+    # searched for duplicates, not shown to the model. On the membership
+    # for `notification_email`'s reason — it is "this person, in this
+    # organisation", and it leaves when they do. See services/intake.py.
+    intake_ignored: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
+
     invited_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )

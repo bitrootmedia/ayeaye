@@ -9,6 +9,7 @@ from sqlalchemy import (
     Index,
     SmallInteger,
     String,
+    Text,
     func,
     text,
 )
@@ -95,6 +96,11 @@ class User(Base):
     weekly_report_enabled: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("true")
     )
+    # Your own rules for intake, in your own words — "ignore anything about
+    # the old shop", "invoices always go to Finance" — handed to the
+    # language model with every list you sort. Personal: nobody else's
+    # intake reads it. See services/intake.py.
+    intake_instructions: Mapped[str | None] = mapped_column(Text, nullable=True)
     # The claim, as for the digest: the Monday it was sent on.
     last_weekly_report_sent_on: Mapped[date | None] = mapped_column(Date, nullable=True)
 

@@ -18,6 +18,7 @@ from app.api.deps import CurrentUser, DbSession
 from app.models.intake import MAX_LINE_LENGTH
 from app.models.task import PRIORITIES, PRIORITY_NORMAL
 from app.services import intake as intake_service
+from app.services import llm as llm_service
 
 router = APIRouter(prefix="/intake", tags=["intake"])
 
@@ -160,6 +161,56 @@ async def propose(body: ProposeIn, user: CurrentUser, db: DbSession):
         ai_error=result.ai_error,
         semantic=result.semantic,
     )
+
+
+class RulesOrganisation(BaseModel):
+    id: str
+    name: str
+    #: Left out of intake: not proposed, not searched, not shown to the model.
+    ignored: bool
+
+
+class RulesOut(BaseModel):
+    #: Handed to the language model with every list you sort. Has no effect
+    #: when none is configured — `ai_available` says which.
+    instructions: str
+    organisations: list[RulesOrganisation]
+    ai_available: bool
+
+
+class RulesIn(BaseModel):
+    instructions: str = Field(default="", max_length=intake_service.MAX_INSTRUCTIONS)
+    ignored_organisation_ids: list[uuid.UUID] = Field(default_factory=list)
+
+
+async def _rules_out(db, user) -> RulesOut:
+    return RulesOut(
+        instructions=user.intake_instructions or "",
+        organisations=[
+            RulesOrganisation(id=str(org.id), name=org.name, ignored=ignored)
+            for org, ignored in await intake_service.memberships(db, user)
+        ],
+        ai_available=llm_service.available(),
+    )
+
+
+@router.get("/rules", response_model=RulesOut)
+async def get_rules(user: CurrentUser, db: DbSession):
+    """Your own rules for intake: what the model is told every time, and
+    which organisations are left out. Yours alone."""
+    return await _rules_out(db, user)
+
+
+@router.put("/rules", response_model=RulesOut)
+async def put_rules(body: RulesIn, user: CurrentUser, db: DbSession):
+    """Replace them, whole — the screen always sends both."""
+    await intake_service.save_rules(
+        db,
+        user,
+        instructions=body.instructions,
+        ignored_organisation_ids=set(body.ignored_organisation_ids),
+    )
+    return await _rules_out(db, user)
 
 
 class RowIn(BaseModel):

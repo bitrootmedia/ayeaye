@@ -6,6 +6,7 @@ import {
   FlameIcon,
   ListPlusIcon,
   MessageSquareIcon,
+  SlidersHorizontalIcon,
   SparklesIcon,
   SplitIcon,
 } from "lucide-react";
@@ -20,6 +21,16 @@ import { PriorityGlyph } from "@/components/priority";
 import { StatusBadge } from "@/components/status-badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
@@ -200,6 +211,7 @@ export default function Intake() {
   const [result, setResult] = useState<ProposeOut | null>(null);
   const [rows, setRows] = useState<Row[]>([]);
   const [outcomes, setOutcomes] = useState<Outcome[]>([]);
+  const [rulesOpen, setRulesOpen] = useState(false);
   // Keys for rows made by splitting one — past any index the server sends.
   const nextKey = useRef(1_000_000);
 
@@ -396,14 +408,25 @@ export default function Intake() {
           couple of empty lines and anything under a title becomes its description. It's sorted into
           your organisations and projects for you to check, and nothing is created until you save."
         actions={
-          phase === "review" || phase === "saving" ? (
-            <Button variant="outline" onClick={() => setPhase("write")} disabled={phase === "saving"}>
-              <ArrowLeftIcon />
-              Back to the text
+          <div className="flex gap-2">
+            <Button variant="outline" onClick={() => setRulesOpen(true)}>
+              <SlidersHorizontalIcon />
+              Rules
             </Button>
-          ) : null
+            {(phase === "review" || phase === "saving") && (
+              <Button
+                variant="outline"
+                onClick={() => setPhase("write")}
+                disabled={phase === "saving"}
+              >
+                <ArrowLeftIcon />
+                Back to the text
+              </Button>
+            )}
+          </div>
         }
       />
+      <RulesDialog open={rulesOpen} onOpenChange={setRulesOpen} />
 
       {(phase === "write" || phase === "sorting") && (
         <div className="flex flex-col gap-3">
@@ -866,5 +889,135 @@ function Done({ outcomes, onAgain }: { outcomes: Outcome[]; onAgain: () => void 
         </Button>
       </div>
     </div>
+  );
+}
+
+type Rules = {
+  instructions: string;
+  organisations: { id: string; name: string; ignored: boolean }[];
+  ai_available: boolean;
+};
+
+/**
+ * Your own rules for intake — `GET/PUT /intake/rules`. Two kinds, because
+ * they work differently: **switching an organisation off** is exact (it is
+ * left out before anything is searched or asked), while **the written
+ * rules** are handed to the language model with every list and are only
+ * as good as its reading of them — which is why the box says so when no
+ * model is set up. Personal, like everything on this screen.
+ */
+function RulesDialog({
+  open,
+  onOpenChange,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const toast = useToastManager();
+  const [rules, setRules] = useState<Rules | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    setRules(null);
+    api<Rules>("/intake/rules")
+      .then(setRules)
+      .catch(() => toast.add({ title: "Couldn't load your rules" }));
+    // `toast` left out on purpose: refetching because a helper's identity
+    // changed would wipe what's being typed. Opening is the only trigger.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  async function save() {
+    if (!rules) return;
+    setSaving(true);
+    try {
+      const saved = await api<Rules>("/intake/rules", {
+        method: "PUT",
+        body: JSON.stringify({
+          instructions: rules.instructions,
+          ignored_organisation_ids: rules.organisations.filter((o) => o.ignored).map((o) => o.id),
+        }),
+      });
+      setRules(saved);
+      onOpenChange(false);
+      toast.add({ title: "Rules saved", description: "They apply from the next list you sort." });
+    } catch (err) {
+      toast.add({ title: "Couldn't save", description: errorDetail(err) ?? "Try again." });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>Intake rules</DialogTitle>
+          <DialogDescription>
+            Applied every time you sort a list. Only you see them.
+          </DialogDescription>
+        </DialogHeader>
+        {rules === null ? (
+          <Spinner />
+        ) : (
+          <div className="flex flex-col gap-5">
+            <div className="flex flex-col gap-2">
+              <Label>Organisations to sort into</Label>
+              <ul className="flex flex-col gap-1.5">
+                {rules.organisations.map((o) => (
+                  <li key={o.id} className="flex items-center gap-2 text-sm">
+                    <Checkbox
+                      checked={!o.ignored}
+                      onCheckedChange={(checked) =>
+                        setRules({
+                          ...rules,
+                          organisations: rules.organisations.map((x) =>
+                            x.id === o.id ? { ...x, ignored: checked !== true } : x,
+                          ),
+                        })
+                      }
+                      aria-label={`Sort into ${o.name}`}
+                    />
+                    <span className={o.ignored ? "text-muted-foreground line-through" : ""}>
+                      {o.name}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              <p className="text-xs text-muted-foreground">
+                An organisation you untick is left out completely — nothing is filed there and
+                nothing in it is matched.
+              </p>
+            </div>
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="intake-instructions">Your rules, in your own words</Label>
+              <Textarea
+                id="intake-instructions"
+                value={rules.instructions}
+                onChange={(e) => setRules({ ...rules, instructions: e.target.value })}
+                maxLength={4000}
+                placeholder={
+                  "Invoices, contracts and anything about payroll go to Finance.\nIgnore lines about the old shop — it's closed.\nWatch out for \"Acme\": that's a client in Agency, not the supplier.\nAnything mentioning a server is high priority."
+                }
+                className="min-h-36 text-sm"
+              />
+              <p className="text-xs text-muted-foreground">
+                {rules.ai_available
+                  ? "Given to the AI with every list you sort, alongside each organisation's own description."
+                  : "No AI is set up on this installation, so these are kept but not used yet — switching organisations off above works either way."}
+              </p>
+            </div>
+          </div>
+        )}
+        <DialogFooter>
+          <DialogClose render={<Button variant="ghost" />}>Cancel</DialogClose>
+          <Button onClick={() => void save()} disabled={!rules || saving}>
+            {saving && <Spinner />}
+            Save rules
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

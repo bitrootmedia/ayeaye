@@ -5,6 +5,7 @@ paths:
   - "apps/api/src/app/models/intake.py"
   - "apps/api/src/app/api/routers/intake.py"
   - "apps/api/alembic/versions/0057_intake.py"
+  - "apps/api/alembic/versions/0058_intake_rules.py"
   - "apps/api/tests/test_intake_rules.py"
   - "apps/web/src/views/Intake.tsx"
   - "scripts/e2e-intake.sh"
@@ -123,6 +124,30 @@ nothing about the same thing turning up in your lists again.
 ("client work for Acme: landing pages, ads"), edited on the organisation's
 Settings screen; same rank as renaming. `PATCH /organisations/{id}` now
 takes `name` and/or `description`.
+
+## Your own rules (2026-11-29)
+
+The **Rules** button on `/intake` (`GET/PUT /intake/rules`) holds two
+personal things that work differently on purpose:
+
+- **Organisations switched off** — `organisation_members.intake_ignored`,
+  on the membership for `notification_email`'s reason (it is "this person,
+  in this organisation" and leaves with them). Exact and model-free:
+  `options_for` skips the organisation before anything is searched, so it
+  is never offered, never matched against, never shown to the model.
+  Switching all of them off makes `propose` 422 with "turn one back on under
+  Rules" rather than "you aren't in any organisation". An id for an
+  organisation the caller isn't in matches no row and is ignored — the
+  response lists what they *are* in.
+- **Written rules** — `users.intake_instructions`, up to `MAX_INSTRUCTIONS`
+  characters, appended by `system_prompt()` *after* the fixed prompt inside
+  `<rules>`, framed as the person's own and told to keep the JSON shape, so
+  "answer in prose" can't break parsing. Without a model they are stored
+  and unused, and the dialog says so. Checked by hand against `qwen2.5:3b`:
+  its reasons cited the rule, though it still got one alias wrong.
+
+Both apply to the MCP `intake_propose` too, since it calls the same
+`propose`.
 
 ## The language model is optional, like email
 
