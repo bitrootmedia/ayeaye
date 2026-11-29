@@ -44,6 +44,7 @@ import Reminders from "@/views/Reminders";
 import ProjectDetail from "@/views/ProjectDetail";
 import Projects from "@/views/Projects";
 import Sparks from "@/views/Sparks";
+import Intake from "@/views/Intake";
 import TaskDetail from "@/views/TaskDetail";
 import Chats from "@/views/Chats";
 import Tasks from "@/views/Tasks";
@@ -356,6 +357,9 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
                 {/* Personal and cross-organisation, like the inbox above it. */}
                 <Route path="reminders" element={<Reminders />} />
                 <Route path="sparks" element={<Sparks />} />
+                {/* Cross-organisation for the same reason: the list hasn't
+                    been sorted into one yet. */}
+                <Route path="intake" element={<Intake />} />
                 {/* The installation's operator panel. Not organisation-scoped:
                     it is about the whole installation, so it sits beside the
                     inbox and Sparks rather than under an organisation. */}

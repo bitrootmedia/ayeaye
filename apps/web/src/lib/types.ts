@@ -34,6 +34,9 @@ export type Organisation = {
   slug: string;
   /** The caller's role, resolved server-side. */
   role: Role;
+  /** What the organisation works on, admin-written — read by Intake to
+   *  decide which pasted lines belong here. */
+  description: string | null;
   /** Unions with a member's own TOTP enrollment rather than replacing it —
    *  see services/mfa.py's account_requires_mfa. */
   require_mfa: boolean;

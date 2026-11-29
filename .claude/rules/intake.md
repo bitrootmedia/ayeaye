@@ -1,0 +1,99 @@
+---
+paths:
+  - "apps/api/src/app/services/intake.py"
+  - "apps/api/src/app/services/llm.py"
+  - "apps/api/src/app/models/intake.py"
+  - "apps/api/src/app/api/routers/intake.py"
+  - "apps/api/alembic/versions/0057_intake.py"
+  - "apps/api/tests/test_intake_rules.py"
+  - "apps/web/src/views/Intake.tsx"
+  - "scripts/e2e-intake.sh"
+  - "e2e/tests/intake.spec.ts"
+  - "apps/web/src/views/Help.tsx"
+---
+
+# Intake: a pasted list, sorted into tasks
+
+Added 2026-11-29. Read the `services/intake.py` docstring first.
+
+`/intake` takes free text — one thing per line, details indented under it —
+and proposes, per line: organisation, project, priority, maybe who it waits
+on, and whether it **already exists**. Nothing is written until the person
+saves the reviewed list. Two endpoints, `POST /intake/propose` (writes
+nothing) and `POST /intake/commit` (does each kept row), both at the bare
+root like sparks, because a list that hasn't been sorted has no
+organisation yet. They are the REST surface the desktop app is meant to
+use; the MCP tools `intake_propose` / `intake_commit` are the same two
+halves for an assistant (see `mcp.md`). The Help page has a section.
+
+## Things that are deliberate
+
+**Every row starts kept.** The ask was "avoid clicking each task": you
+untick and correct, you don't opt in. A matched line starts as a *comment*
+on the existing task, not a new one.
+
+**Commit is not one transaction.** Each row goes through the service a form
+would (`tasks.create`, `conversations.post`, `tasks.context_for`), which
+commits and notifies as it goes. A refused row comes back with `ok: false`
+and the service's own reason; the screen keeps only the failed rows, with
+the reason on each. `scripts/e2e-intake.sh` pins a read-only project and an
+invisible task failing between two rows that succeed.
+
+**After a refused row, `db.refresh(user)`.** The rollback expires every
+loaded instance, the caller included, and the next row reads `user.id` —
+lazily, outside an await, which is `MissingGreenlet`. Found by the e2e
+suite returning a 500 halfway through a commit. Guarded by `user in db`,
+because over MCP the caller belongs to a different session.
+
+**The proposal is checked, not trusted** (`apply_model_answer`). The model
+sees aliases (`o1`, `p3`, `u2`, `t7`), never UUIDs. A project or a person
+outside the chosen organisation is dropped; a duplicate must be one of that
+line's own candidates *and* clear a similarity floor
+(`DUPLICATE_FLOOR_*`); names are accepted where aliases were asked for;
+a null organisation keeps the fallback's and still applies the rest; a
+model's `normal` never overwrites urgency the person wrote ("ASAP",
+"pilne"); a title copied from a candidate is read as "it's that one"; a
+title that came back much longer than the line is ignored (the description
+had been folded into it). Every one of those was a real answer from
+`qwen2.5:3b` in development, and each has a test in
+`tests/test_intake_rules.py`.
+
+**Duplicate scores are not ⌘K's scores.** Candidates are *found* with
+recall's `text_stmt`/`meaning_stmt` (so access is in the statement, as
+everywhere), but the text score used to decide "same task" is
+`title_similarity` — whole title against whole title. ⌘K's score gives 0.8
+to "contains", so the line "deploy" would have claimed every deploy task.
+
+**Thresholds were measured against `embeddinggemma:300m`** (cosine, query
+prefix on the line, document prefix on the task): paraphrases of the same
+task scored 0.69–0.83, a related-but-different task 0.64, unrelated work
+under 0.45. Hence `DUPLICATE_MEANING = 0.68`, `PLACEMENT_MEANING = 0.50`.
+Another embedding model needs measuring again.
+
+**"You keep bringing this up"** is `intake_mentions`: a row per committed
+line that pointed at a task — created from it, commented on, or "just note
+it". Counted per person only, never shown to anyone else
+(`e2e-intake.sh`: "olga never sees alice's count"). `nag` is
+`times_mentioned >= NAG_AFTER` (2 earlier mentions). Mentions made any
+other way — a comment typed on the task screen — don't count: they say
+nothing about the same thing turning up in your lists again.
+
+**`organisations.description`** is the admin-written hint the model reads
+("client work for Acme: landing pages, ads"), edited on the organisation's
+Settings screen; same rank as renaming. `PATCH /organisations/{id}` now
+takes `name` and/or `description`.
+
+## The language model is optional, like email
+
+`LLM_URL` + `LLM_MODEL` (`services/llm.py`, any OpenAI-compatible
+`/chat/completions`). Without them, placement is by similarity to the
+caller's existing tasks plus `guess_priority`'s keyword list, and the
+screen says so. With them configured but failing, the reason is on the
+screen ("the AI didn't answer (… took too long)"), not only in the log.
+
+**A local model on this Docker-on-Mac dev box needed `num_thread`.** The
+bundled Ollama ran `qwen2.5:3b` at ~3 s/token because only the embedding
+model gets a thread count from the compose entrypoint; a derived model
+(`FROM qwen2.5:3b` / `PARAMETER num_thread 8`, created as `qwen2.5-3b-t8`)
+answers a six-line paste in ~20 s. A 3B model is a smoke test, not the
+product: it misfiles freely. Use a hosted model for real use.

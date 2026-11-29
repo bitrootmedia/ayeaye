@@ -256,6 +256,18 @@ either — see Sparks), and nothing asked for one. `scripts/e2e-mcp.sh`
 proves the isolation through the REST list instead, which is the only
 reader there is.
 
+**`intake_propose` and `intake_commit` are the `/intake` screen's two
+halves** — see `intake.md`. Like `create_spark` they take no organisation
+(the list hasn't been sorted into one). `intake_propose` writes nothing, so
+a read credential may call it; `intake_commit` takes a list of row objects
+(`IntakeRow`, a pydantic model) mirroring `POST /intake/commit`, and its
+description tells the assistant to show the proposal before committing.
+Comments it posts carry `tok.via` like `comment` does. **`commit` runs in
+the tool's own session while `_caller` loaded the user in another**, so the
+service's after-rollback `refresh(user)` is guarded by `user in db` — it
+raised "is not persistent within this Session" the first time a row was
+refused over MCP.
+
 **`task_versions` is read-only, and restoring is deliberately not a tool.**
 It reports the earlier versions of a task's title and description (see the
 Task versions section above), stripped to prose with `richtext.to_plain_text`

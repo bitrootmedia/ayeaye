@@ -130,6 +130,13 @@ services:
       EMBEDDINGS_QUERY_PREFIX: ${EMBEDDINGS_QUERY_PREFIX:-}
       EMBEDDINGS_DOCUMENT_PREFIX: ${EMBEDDINGS_DOCUMENT_PREFIX:-}
       EMBEDDINGS_MIN_SIMILARITY: ${EMBEDDINGS_MIN_SIMILARITY:-0.35}
+      # Intake's language model — any OpenAI-compatible /v1/chat/completions.
+      # Empty disables it and intake sorts by similarity alone; the same
+      # "optional infra" contract. See services/llm.py.
+      LLM_URL: ${LLM_URL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-90}
     depends_on:
       migrate:
         condition: service_completed_successfully

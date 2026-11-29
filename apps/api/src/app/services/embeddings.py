@@ -204,6 +204,23 @@ async def embed_query(q: str) -> list[float] | None:
         return None
 
 
+async def embed_queries(qs: list[str]) -> list[list[float]] | None:
+    """Several questions at once — intake's pasted lines — in the same small
+    batches a backfill uses, or None and the caller searches by text alone,
+    with the same reasoning as `embed_query`."""
+    try:
+        out: list[list[float]] = []
+        for start in range(0, len(qs), REQUEST_BATCH):
+            batch = [
+                settings.embeddings_query_prefix + q for q in qs[start : start + REQUEST_BATCH]
+            ]
+            out.extend(await _embed(batch, timeout=QUERY_TIMEOUT))
+        return out
+    except Exception:
+        logger.warning("embedding the queries failed; falling back to text", exc_info=True)
+        return None
+
+
 async def embed_documents(texts: list[str]) -> list[list[float]]:
     out: list[list[float]] = []
     for start in range(0, len(texts), REQUEST_BATCH):

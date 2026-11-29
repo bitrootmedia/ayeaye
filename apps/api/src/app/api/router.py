@@ -17,6 +17,7 @@ from app.api.routers import (
     docs,
     exports,
     instance,
+    intake,
     invites,
     knowledge_base,
     notifications,
@@ -60,6 +61,10 @@ api_router.include_router(reminders.router)
 # Sparks: quick capture, cross-organisation like the inbox and reminders —
 # unlike the notepad below, not scoped to any one organisation at all.
 api_router.include_router(sparks.router)
+
+# Intake: a pasted list sorted into tasks across every organisation you're
+# in — cross-organisation for the same reason sparks are.
+api_router.include_router(intake.router)
 
 # OAuth: registration, the authorize hand-off, the token endpoint. The two
 # discovery documents (RFC 8414/9728) are NOT here — they're spec-fixed

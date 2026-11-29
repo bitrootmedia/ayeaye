@@ -12,6 +12,7 @@ import {
   FolderKanbanIcon,
   InboxIcon,
   KeyRoundIcon,
+  ListPlusIcon,
   MessagesSquareIcon,
   NotebookIcon,
   PackageIcon,
@@ -39,6 +40,7 @@ const SECTIONS: Section[] = [
   { id: "projects", title: "Projects & sharing", icon: FolderKanbanIcon },
   { id: "tasks", title: "Tasks", icon: CircleDotIcon },
   { id: "triage", title: "Triage", icon: InboxIcon },
+  { id: "intake", title: "Intake: pasting a list", icon: ListPlusIcon },
   { id: "chats", title: "Chats", icon: MessagesSquareIcon },
   { id: "search", title: "Search", icon: SearchIcon },
   { id: "time", title: "Time tracking", icon: ClockIcon },
@@ -225,6 +227,50 @@ export default function Help() {
             <p>
               An empty Triage screen is good news, not a broken one — it means nothing you
               can see is waiting for someone to claim it.
+            </p>
+          </Section>
+
+          <Section id="intake" title="Intake: pasting a list">
+            <p>
+              <Link to="/intake" className="underline underline-offset-2">
+                <strong>Intake</strong>
+              </Link>{" "}
+              (in the rail, near Sparks) turns a loose list into tasks. Paste whatever you have —
+              notes from a meeting, a week&rsquo;s worth of things to do — one thing per line.
+              Indent a line under another to make it that task&rsquo;s description, or write
+              &ldquo;Title — detail&rdquo; on one line. Bullets and numbering are fine.
+            </p>
+            <p>
+              <strong>Sort into tasks</strong> proposes, for every line, which organisation and
+              project it belongs to, how urgent it is, and — when the line says so (&ldquo;ask
+              Anna…&rdquo;) — who it&rsquo;s waiting on. It works across every organisation
+              you&rsquo;re in, and only ever offers projects you&rsquo;re allowed to add tasks
+              to. <strong>Nothing is created yet</strong>: every row arrives ticked, you untick
+              what you don&rsquo;t want, fix what&rsquo;s wrong, and press <strong>Save</strong>{" "}
+              once.
+            </p>
+            <p>
+              <strong>A line you already have a task for</strong> is shown as that task instead,
+              and by default saving adds a comment to it quoting your line — a reminder to
+              yourself, where the work is. You can choose <em>Just note it</em> instead, or{" "}
+              <em>Not the same</em> if the match is wrong. Intake remembers each time a line
+              pointed at a task, and once you&rsquo;ve raised the same one a few times it tells
+              you so, plainly. Only you see that count.
+            </p>
+            <p>
+              Placing lines well depends on knowing what each organisation does. Admins can
+              describe it under the organisation&rsquo;s <strong>Settings</strong> &mdash;
+              &ldquo;client work for Acme: landing pages, ads, tracking&rdquo; is exactly the
+              kind of hint that helps. If this installation has an AI model set up, it reads
+              those descriptions; if not, Intake places each line next to the most similar work
+              you already have, and says which it did.
+            </p>
+            <p>
+              Your own assistant can do the same over the API (see{" "}
+              <a href="#api" className="underline underline-offset-2">
+                Your own assistant
+              </a>
+              ): it proposes first, and only saves what you&rsquo;ve agreed to.
             </p>
           </Section>
 

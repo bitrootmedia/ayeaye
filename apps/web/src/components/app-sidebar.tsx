@@ -21,6 +21,7 @@ import {
   ChartColumnIcon,
   FolderKanbanIcon,
   InboxIcon,
+  ListPlusIcon,
   LogOutIcon,
   MailIcon,
   MessagesSquareIcon,
@@ -276,6 +277,16 @@ export function AppSidebar({
                 >
                   <SparklesIcon />
                   <span>Sparks</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  isActive={isActive("/intake")}
+                  tooltip="Intake"
+                  render={<Link to="/intake" />}
+                >
+                  <ListPlusIcon />
+                  <span>Intake</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
               <SidebarMenuItem>

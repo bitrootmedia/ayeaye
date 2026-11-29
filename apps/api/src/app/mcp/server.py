@@ -57,7 +57,7 @@ from mcp.server.mcpserver import MCPServer
 # nothing at all about the actual mistake.
 from mcp.server.mcpserver.context import Context
 from mcp.server.mcpserver.exceptions import ToolError
-from pydantic import AnyHttpUrl, Field
+from pydantic import AnyHttpUrl, BaseModel, Field
 
 from app.core.config import settings
 from app.db import SessionLocal
@@ -79,6 +79,7 @@ from app.services import conversations as conversations_service
 from app.services import dependencies as dependencies_service
 from app.services import facts as facts_service
 from app.services import idempotency as idempotency_service
+from app.services import intake as intake_service
 from app.services import notifications as notifications_service
 from app.services import organisations as organisations_service
 from app.services import planner as planner_service
@@ -2493,6 +2494,177 @@ async def create_spark(
     # One line, whatever was captured: a spark has no title to report back
     # instead, and the body is short by construction.
     return f"Saved [{row.id}] {row.body.splitlines()[0][:120]}"
+
+
+@tool()
+async def intake_propose(
+    ctx: Context,
+    text: Annotated[
+        str,
+        Field(
+            description="The pasted list: one thing per line, details indented under it. "
+            "Bullets and numbering are fine."
+        ),
+    ],
+    organisation_id: Annotated[
+        str | None,
+        Field(description="Where a line goes when nothing points anywhere else. Optional."),
+    ] = None,
+) -> str:
+    """Sort a loose list into proposed tasks across every organisation the
+    person is in — the `/intake` screen's first half. **Writes nothing.**
+
+    For each line: the organisation, project, priority and action-required
+    person it probably belongs to, and whether it **already exists** as a
+    task they can see. A line marked "already a task" should normally become
+    a comment on that task (or just a noted mention), not a second copy —
+    and one marked "LOOK AT IT" has been raised two or more times before
+    through intake: say so to the person plainly.
+
+    Then call `intake_commit` with the rows to do. The proposal is a guess:
+    show it to the person and let them correct it before committing, unless
+    they asked you to just file everything.
+    """
+    user, _tok = await _caller(ctx)
+    default_org = None
+    if organisation_id:
+        try:
+            default_org = uuid.UUID(organisation_id)
+        except ValueError as exc:
+            raise Denied("organisation_id must be a UUID.") from exc
+    async with SessionLocal() as db:
+        result = await intake_service.propose(db, user, text=text, organisation_id=default_org)
+
+    orgs = {o.ctx.organisation.id: o for o in result.options}
+    projects = {p.id: p.name for o in result.options for p in o.projects}
+    people = {uid: name for o in result.options for uid, name, _e in o.members}
+    if result.ai:
+        how = "Sorted by a language model, using organisation descriptions and similar tasks."
+    elif result.ai_error:
+        how = f"Sorted by similarity only — the language model didn't answer ({result.ai_error})."
+    else:
+        how = "Sorted by similarity to existing tasks only; no language model is configured."
+    lines = [how, "", "Organisations (projects you can file into):"]
+    for o in result.options:
+        org = o.ctx.organisation
+        listed = ", ".join(f"{p.name} [{p.id}]" for p in o.projects) or "none"
+        lines.append(f"  {org.name} [{org.id}] — {listed}")
+    lines.append("")
+    for p in result.items:
+        org = orgs.get(p.organisation_id)
+        lines.append(f"{p.index}. {p.line.splitlines()[0]}")
+        match = p.match
+        if match is not None:
+            where = orgs[match.organisation_id].ctx.organisation.name
+            state = "closed" if match.closed else match.status
+            lines.append(
+                f"   already a task: [{match.task_id}] {match.title} "
+                f"({where}{' · ' + match.project_name if match.project_name else ''}, {state})"
+            )
+            if match.times_mentioned:
+                loud = " — LOOK AT IT" if intake_service.nag(match.times_mentioned) else ""
+                lines.append(f"   raised {match.times_mentioned} time(s) before{loud}")
+        bits = [
+            f"title: {p.title}",
+            f"organisation: {org.ctx.organisation.name if org else '?'} [{p.organisation_id}]",
+            f"project: {projects.get(p.project_id, 'none')}"
+            + (f" [{p.project_id}]" if p.project_id else ""),
+            f"priority: {p.priority}",
+        ]
+        if p.action_required_user_id:
+            bits.append(
+                f"action required: {people.get(p.action_required_user_id)} "
+                f"[{p.action_required_user_id}]"
+            )
+        lines.append("   proposed new task — " + "; ".join(bits))
+        if p.description:
+            lines.append(f"   description: {' '.join(p.description.split())[:200]}")
+        others = [c for c in p.candidates if c.task_id != p.match_task_id]
+        if others:
+            lines.append(
+                "   similar: " + "; ".join(f"[{c.task_id}] {c.title}" for c in others)
+            )
+    return "\n".join(lines)
+
+
+class IntakeRow(BaseModel):
+    action: str = Field(
+        description="create (a new task), comment (on task_id), or mention (only note "
+        "that task_id came up again — nothing anyone sees)."
+    )
+    organisation_id: str = Field(description="For a comment or mention: the task's organisation.")
+    line: str = Field(default="", description="The original line, as pasted.")
+    title: str | None = Field(default=None, description="create: the task title.")
+    description: str | None = Field(default=None, description="create: markdown.")
+    project_id: str | None = None
+    priority: str = "normal"
+    action_required_user_id: str | None = None
+    task_id: str | None = Field(default=None, description="comment / mention: the existing task.")
+    comment: str | None = Field(
+        default=None, description="comment: the text. Defaults to a quote of the line."
+    )
+
+
+@tool()
+async def intake_commit(ctx: Context, rows: list[IntakeRow]) -> str:
+    """Do the rows of an `intake_propose` proposal — the `/intake` screen's
+    Save. Each row is done on its own: one refused row (a project the
+    person can only read, a task they can't see) costs nobody the rest, and
+    the answer says which and why.
+
+    Every row that points at a task — created, commented on, or a
+    `mention` — counts as the person raising it once more, which is what
+    makes a later `intake_propose` say "LOOK AT IT".
+    """
+    user, tok = await _caller(ctx)
+    _require_write(tok)
+    if not rows:
+        raise Denied("Nothing to do: pass at least one row.")
+    if len(rows) > intake_service.MAX_ITEMS:
+        raise Denied(f"At most {intake_service.MAX_ITEMS} rows at a time.")
+
+    def _uuid(value: str | None, what: str) -> uuid.UUID | None:
+        if not value:
+            return None
+        try:
+            return uuid.UUID(value)
+        except ValueError as exc:
+            raise Denied(f"{what} must be a UUID.") from exc
+
+    parsed = []
+    for row in rows:
+        if row.action not in intake_service.ACTIONS:
+            raise Denied(f"action must be one of {', '.join(intake_service.ACTIONS)}.")
+        if row.priority not in PRIORITIES:
+            raise Denied(f"priority must be one of {', '.join(PRIORITIES)}.")
+        parsed.append(
+            intake_service.Row(
+                action=row.action,
+                organisation_id=_uuid(row.organisation_id, "organisation_id"),
+                line=row.line,
+                title=row.title,
+                description=row.description,
+                project_id=_uuid(row.project_id, "project_id"),
+                priority=row.priority,
+                action_required_user_id=_uuid(
+                    row.action_required_user_id, "action_required_user_id"
+                ),
+                task_id=_uuid(row.task_id, "task_id"),
+                comment=row.comment,
+            )
+        )
+    async with SessionLocal() as db:
+        outcomes = await intake_service.commit(db, user, parsed, via=tok.via)
+    verb = {"create": "Created", "comment": "Commented on", "mention": "Noted"}
+    lines = []
+    for o in outcomes:
+        if o.ok:
+            lines.append(f"{o.index}. {verb[o.action]} [{o.task_id}] {o.title}")
+        else:
+            lines.append(f"{o.index}. Not done: {o.error}")
+    done = sum(o.ok for o in outcomes)
+    lines.append(f"{done} of {len(outcomes)} done.")
+    return "\n".join(lines)
 
 
 @tool()

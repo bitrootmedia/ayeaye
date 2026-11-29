@@ -138,6 +138,25 @@ class Settings(BaseSettings):
         """The one place that rule is written down."""
         return bool(self.embeddings_url and self.embeddings_model)
 
+    # --- intake: a language model ----------------------------------------
+    # Any OpenAI-compatible `POST {url}/chat/completions` — a hosted model
+    # (OpenAI, Anthropic's compatibility endpoint, OpenRouter) or a local one
+    # through Ollama. URL or model empty disables it, and intake sorts a
+    # pasted list by similarity to existing tasks alone: the identical
+    # "optional infrastructure" contract SMTP_HOST holds. See
+    # services/llm.py and services/intake.py.
+    llm_url: str = ""
+    llm_api_key: str = ""
+    llm_model: str = ""
+    # A local model on a CPU takes tens of seconds over a long list; a hosted
+    # one a few. Past this, intake answers without it rather than not at all.
+    llm_timeout_seconds: float = 90.0
+
+    @property
+    def llm_enabled(self) -> bool:
+        """The one place that rule is written down."""
+        return bool(self.llm_url and self.llm_model)
+
     @property
     def api_domain(self) -> str:
         """What SuperTokens is told the API's origin is. Same as the site: the

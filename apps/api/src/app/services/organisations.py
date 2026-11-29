@@ -371,6 +371,16 @@ async def rename(db: AsyncSession, ctx: OrgContext, name: str) -> Organisation:
     return ctx.organisation
 
 
+async def describe(db: AsyncSession, ctx: OrgContext, description: str) -> Organisation:
+    """What the organisation's work is about, for intake to sort by. Same
+    rank as renaming: it is the organisation's own label, not a member's."""
+    ctx.require(can_rename_organisation(ctx.role), "only an admin or owner can describe this")
+    ctx.organisation.description = description.strip() or None
+    await db.commit()
+    await db.refresh(ctx.organisation)
+    return ctx.organisation
+
+
 async def delete(db: AsyncSession, ctx: OrgContext) -> None:
     ctx.require(can_delete_organisation(ctx.role), "only an owner can delete an organisation")
     await db.delete(ctx.organisation)

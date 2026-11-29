@@ -8,6 +8,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     String,
+    Text,
     func,
     text,
 )
@@ -59,6 +60,12 @@ class Organisation(Base):
     # Admin-set. Unions with a member's own TOTP enrollment rather than
     # replacing it — see services/mfa.py's get_mfa_requirements_for_auth
     # override, the one place this column is actually read.
+    # What this organisation's work is about, in the words of whoever
+    # administers it. Read by intake (`services/intake.py`) when it decides
+    # which organisation a pasted line belongs to — "client work for Acme:
+    # landing pages, ads, tracking" is the hint a name alone can't give.
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+
     require_mfa: Mapped[bool] = mapped_column(
         Boolean, nullable=False, server_default=text("false")
     )

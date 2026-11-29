@@ -17,7 +17,10 @@ class OrganisationCreate(BaseModel):
 
 
 class OrganisationUpdate(BaseModel):
-    name: str = Field(min_length=1, max_length=120)
+    """Either or both. Omitted means unchanged; an empty description clears it."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    description: str | None = Field(default=None, max_length=2000)
 
 
 class OrganisationOut(BaseModel):
@@ -27,6 +30,9 @@ class OrganisationOut(BaseModel):
     # The caller's own role, resolved server-side. The UI never re-derives
     # permissions — it branches on this.
     role: str
+    #: What the organisation's work is about — read by intake to decide where
+    #: a pasted line belongs. Admin-written, readable by every member.
+    description: str | None = None
     # Unions with a member's own TOTP enrollment rather than replacing it —
     # see services/mfa.py's account_requires_mfa.
     require_mfa: bool

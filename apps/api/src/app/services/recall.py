@@ -223,6 +223,10 @@ def _task_base(user_id: uuid.UUID, ctx: OrgContext, tag_ids, include_inactive: b
     return stmt, [Task.title, Task.description_text], Task.id
 
 
+# Intake looks for duplicates of a pasted line with recall's own two halves;
+# this is the task base under a name it may import.
+task_base = _task_base
+
 _BASES = {"fact": _fact_base, "article": _article_base, "task": _task_base}
 _ANCHORS = {"fact": Embedding.fact_id, "article": Embedding.article_id, "task": Embedding.task_id}
 
@@ -438,5 +442,6 @@ __all__ = [
     "fuse",
     "meaning_stmt",
     "recall",
+    "task_base",
     "text_stmt",
 ]

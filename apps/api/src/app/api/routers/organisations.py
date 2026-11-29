@@ -43,6 +43,7 @@ def _org_out(org, role: str) -> OrganisationOut:
         name=org.name,
         slug=org.slug,
         role=role,
+        description=org.description,
         require_mfa=org.require_mfa,
         suspended=org.suspended_at is not None,
         suspended_reason=org.suspended_reason,
@@ -102,9 +103,13 @@ async def get_organisation(ctx: CurrentOrg):
 
 @router.patch("/{org_id}", response_model=OrganisationOut)
 async def rename_organisation(body: OrganisationUpdate, ctx: CurrentOrg, db: DbSession):
-    """Rename. The slug deliberately doesn't follow — it's in URLs people have
-    already shared."""
-    org = await orgs_service.rename(db, ctx, body.name)
+    """Rename, describe, or both. The slug deliberately doesn't follow a
+    rename — it's in URLs people have already shared."""
+    org = ctx.organisation
+    if body.name is not None:
+        org = await orgs_service.rename(db, ctx, body.name)
+    if body.description is not None:
+        org = await orgs_service.describe(db, ctx, body.description)
     return _org_out(org, ctx.role)
 
 

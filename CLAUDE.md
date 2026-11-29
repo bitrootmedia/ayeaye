@@ -52,6 +52,14 @@ screen in both themes into `e2e/artifacts/shots/`.
 What's left is judgement calls, not phases: the open questions in PLAN.md §9
 that are genuinely product decisions, and whatever using it surfaces.
 
+**Intake** (2026-11-29): paste a loose list, get it proposed as tasks
+across every organisation you're in — organisation, project, priority,
+who it waits on, and whether it already exists (then a comment, and a
+loud "you keep raising this" from the third time). Nothing is created
+until the reviewed list is saved. A language model is optional like
+email (`LLM_URL`); without one it sorts by similarity to existing work.
+See `.claude/rules/intake.md`.
+
 ## The four decisions that shape everything
 
 Taken in PLAN.md, restated here because they are the ones most likely to be
@@ -432,6 +440,7 @@ cd apps/web && pnpm typecheck
 ./scripts/e2e-sparks.sh                 # quick capture, cross-organisation, nobody else ever
 ./scripts/e2e-kb.sh                     # book access, private-article vanish, revision sessions, search
 ./scripts/e2e-recall.sh                 # facts, recall by meaning, access on the vector half, MCP remember
+./scripts/e2e-intake.sh                 # propose writes nothing, commit row by row, the mention count
 ./scripts/e2e-browser.sh                # real Chromium; also takes screenshots
 ```
 
@@ -507,6 +516,7 @@ also read one directly when you need it before touching a file.
 | `personal-lists.md` | the notepad, sparks, bookmarks, the changelog |
 | `knowledge-base.md` | books, articles, revisions |
 | `recall.md` | facts, recall, embeddings, pgvector, the bundled model |
+| `intake.md` | pasted lists into tasks, the optional language model, mention counts |
 | `time-tracking.md` | timers, corrections, rollups, work reports |
 | `search.md` | why Postgres and not a search engine |
 | `organisations.md` | membership, invites, organisation settings |

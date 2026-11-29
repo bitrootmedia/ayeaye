@@ -26,6 +26,7 @@ import {
 } from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { useToastManager } from "@/components/ui/toast";
 import { forgetOrg } from "@/lib/current-org";
 import { canDeleteOrg, canRename, canRequireMfa, type Role } from "@/lib/types";
@@ -83,12 +84,19 @@ function OrgSettingsCard({
   org,
   onDone,
 }: {
-  org: { id: string; name: string; role: Role; require_mfa: boolean };
+  org: {
+    id: string;
+    name: string;
+    description: string | null;
+    role: Role;
+    require_mfa: boolean;
+  };
   onDone: () => Promise<void>;
 }) {
   const navigate = useNavigate();
   const toast = useToastManager();
   const [name, setName] = useState(org.name);
+  const [description, setDescription] = useState(org.description ?? "");
   const [confirming, setConfirming] = useState(false);
   const [confirmText, setConfirmText] = useState("");
   const [mfaBusy, setMfaBusy] = useState(false);
@@ -131,6 +139,42 @@ function OrgSettingsCard({
             <p className="text-xs text-muted-foreground">
               The URL stays the same — renaming changes the label, not the address.
             </p>
+          </div>
+        )}
+
+        {canRename(org.role) && (
+          <div className="space-y-2">
+            <Label htmlFor="org-description">What this organisation works on</Label>
+            <Textarea
+              id="org-description"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              maxLength={2000}
+              placeholder="Client work for Acme: landing pages, ad campaigns, tracking. Invoices and contracts go to Finance."
+              className="min-h-20"
+            />
+            <div className="flex items-start justify-between gap-4">
+              {/* Says who reads it, because "description" alone sounds like
+                  decoration — this one changes where Intake files things. */}
+              <p className="text-xs text-muted-foreground">
+                Intake reads this to decide which pasted lines belong here. Name the kinds of work,
+                clients and systems — the words people actually write.
+              </p>
+              <Button
+                variant="outline"
+                disabled={description.trim() === (org.description ?? "")}
+                onClick={async () => {
+                  await api(`/organisations/${org.id}`, {
+                    method: "PATCH",
+                    body: JSON.stringify({ description: description.trim() }),
+                  });
+                  await onDone();
+                  toast.add({ title: "Description saved" });
+                }}
+              >
+                Save
+              </Button>
+            </div>
           </div>
         )}
 
