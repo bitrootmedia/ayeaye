@@ -183,7 +183,7 @@ def test_a_valid_answer_is_applied():
                     "priority": "urgent",
                     "action_required": "u2",
                     "duplicate_of": None,
-                    "title": "Cleaner title",
+                    "title": "Orig.",
                     "reason": "B's kind of work",
                 }
             ]
@@ -194,7 +194,7 @@ def test_a_valid_answer_is_applied():
     assert (proposal.organisation_id, proposal.project_id) == (b.id, pb.id)
     assert proposal.action_required_user_id == ub
     assert proposal.priority == "urgent"
-    assert proposal.title == "Cleaner title"
+    assert proposal.title == "Orig."
 
 
 def test_a_project_or_person_from_another_organisation_is_dropped():
@@ -313,3 +313,122 @@ def test_a_title_the_model_grew_is_not_taken():
         aliases,
     )
     assert proposal.title == "Order mooring lines."
+
+
+# --- where one task ends and the next begins ------------------------------------------
+
+
+def _shape(text):
+    return [(i.title, i.description) for i in intake.parse(text)]
+
+
+def test_a_divider_groups_a_title_with_its_description():
+    assert _shape(
+        "Migrate leadflow\nThe old droplet is out of disk.\nCheck backups after.\n"
+        "---\nAsk Anna for invoices\nboth companies\n***\nRenew cert"
+    ) == [
+        ("Migrate leadflow", "The old droplet is out of disk.\nCheck backups after."),
+        ("Ask Anna for invoices", "both companies"),
+        ("Renew cert", None),
+    ]
+
+
+def test_two_blank_lines_group_like_a_divider():
+    assert _shape(
+        "Fix the export\nIt times out on big orgs\n\n\nOrder flour\n\n\nCall the bank"
+    ) == [
+        ("Fix the export", "It times out on big orgs"),
+        ("Order flour", None),
+        ("Call the bank", None),
+    ]
+
+
+def test_a_single_blank_line_groups_only_what_reads_as_a_note():
+    assert _shape(
+        "Fix login bug\nSafari users get logged out after five minutes.\n\n"
+        "Deploy leadflow\nAsk Anna for invoices\n\nOrder toner"
+    ) == [
+        ("Fix login bug", "Safari users get logged out after five minutes."),
+        ("Deploy leadflow", None),
+        ("Ask Anna for invoices", None),
+        ("Order toner", None),
+    ]
+
+
+def test_a_block_of_bullets_is_a_list_and_bullets_under_a_title_are_its_description():
+    assert _shape("- fix a\n- fix b\n\n- fix c") == [
+        ("fix a", None),
+        ("fix b", None),
+        ("fix c", None),
+    ]
+    assert _shape("Website relaunch\n- new hero\n- fix footer\n\nNewsletter\n- draft") == [
+        ("Website relaunch", "- new hero\n- fix footer"),
+        ("Newsletter", "- draft"),
+    ]
+
+
+def test_a_plain_list_stays_one_task_per_line():
+    assert _shape(
+        "Fix login bug\nDeploy leadflow\nRenew the passbolt, leadflow and geotool certs"
+    ) == [
+        ("Fix login bug", None),
+        ("Deploy leadflow", None),
+        ("Renew the passbolt, leadflow and geotool certs", None),
+    ]
+
+
+def test_a_sentence_or_a_lower_case_line_under_an_item_is_its_detail():
+    assert _shape(
+        "Fix login bug\nUsers on Safari get logged out after five minutes, probably the cookie.\n"
+        "Deploy leadflow\nthen restart the workers"
+    ) == [
+        (
+            "Fix login bug",
+            "Users on Safari get logged out after five minutes, probably the cookie.",
+        ),
+        ("Deploy leadflow", "then restart the workers"),
+    ]
+
+
+def test_folding_what_the_model_says_continues_the_item_before():
+    a = _org()
+    items = intake.parse("Fix login\nSafari only\nDeploy\nOther")
+    ps = [intake.place_by_similarity(it, [], [_option(a)], a.id, i) for i, it in enumerate(items)]
+    ps[0].continues = True  # nothing before it: stays
+    ps[1].continues = True
+    ps[3].continues = True
+    ps[3].match_task_id = uuid.uuid4()  # an existing task is a task, whatever the model says
+    ps[2].continues = True
+    ps[2].description = "its own detail"  # written as a task: title with detail
+    out = intake.fold_continuations(ps)
+    assert [p.title for p in out] == ["Fix login", "Deploy", "Other"]
+    assert out[0].description == "Safari only"
+    assert [p.index for p in out] == [0, 1, 2]
+
+
+def test_a_list_written_in_lower_case_is_still_a_list():
+    assert _shape("buy milk\ncall mom\n\nfix bike") == [
+        ("buy milk", None),
+        ("call mom", None),
+        ("fix bike", None),
+    ]
+
+
+def test_a_rewritten_title_or_description_is_not_taken():
+    a, b, pa, pb, ua, ub, cand, proposal, aliases = _setup()
+    proposal.title, proposal.description = "Order mooring lines", "12mm, two of them"
+    intake.apply_model_answer(
+        [proposal],
+        {
+            "items": [
+                {
+                    "index": 0,
+                    "organisation": "o1",
+                    "title": "Buy rope for the boat",
+                    "description": "Purchase two 12mm lines.",
+                }
+            ]
+        },
+        aliases,
+    )
+    assert (proposal.title, proposal.description) == ("Order mooring lines", "12mm, two of them")

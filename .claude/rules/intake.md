@@ -16,7 +16,7 @@ paths:
 
 Added 2026-11-29. Read the `services/intake.py` docstring first.
 
-`/intake` takes free text — one thing per line, details indented under it —
+`/intake` takes free text — notes, a list, groups separated by dividers —
 and proposes, per line: organisation, project, priority, maybe who it waits
 on, and whether it **already exists**. Nothing is written until the person
 saves the reviewed list. Two endpoints, `POST /intake/propose` (writes
@@ -25,6 +25,47 @@ root like sparks, because a list that hasn't been sorted has no
 organisation yet. They are the REST surface the desktop app is meant to
 use; the MCP tools `intake_propose` / `intake_commit` are the same two
 halves for an assistant (see `mcp.md`). The Help page has a section.
+
+## Where one task ends and the next begins
+
+Reported the day it shipped: "it takes almost every line and makes a task
+out of it, while some lines are just description of that task". The first
+parser was one task per unindented line. `parse()` now reads structure,
+strongest evidence first:
+
+1. **A divider (`---`, `***`, `===`…) or two blank lines in a row** — the
+   person grouped things. Each group is one task: first line the title, the
+   rest its description, bullets kept so it renders as a list.
+2. **Single blank lines** are weaker, so each paragraph is judged alone
+   (`_is_note`): one task if a line after the first reads as detail — a
+   sentence, 70+ characters, an indent, a bullet under a plain title, lower
+   case under a capitalised title — otherwise still a list.
+3. **No blank lines**: one task per line, but an indented line, a sentence
+   of 45+ characters, a 120+ character line, or lower case under a
+   capitalised title is the line above's detail.
+
+A group that is nothing but bullets at one depth is a list either way. Lower
+case only counts under a *capitalised* title, because people write whole
+lists in lower case ("buy milk", "call mom"). A comma alone doesn't make a
+sentence ("Renew the passbolt, leadflow and geotool certs" is a title).
+
+**The model gets a say, guarded.** Each item carries `continues`, "this is
+more detail about the item above"; `fold_continuations` folds it in — but
+never the first item, never one matched to an existing task, and never one
+with a description of its own (a title with detail under it was written as
+a task). `qwen2.5:3b` folded "- Sand and varnish the keel — before the
+spring launch" into the unrelated line above it until the last guard.
+
+**The model may not reword.** Its title is taken only if it is the same
+title tidied (`_tidied`: within ~15% of the length, ≥ 0.6 similar), and its
+description only when the line had none. Before this it rewrote titles and
+folded the description into them.
+
+**The screen fixes the rest in one click each**: *merge into the task
+above* (as description, or into the comment if that row is an existing
+task) and *split into separate tasks* (each description line becomes a
+row). The description shows under the title without a click, since whether
+the grouping is right is the first thing to check.
 
 ## Things that are deliberate
 

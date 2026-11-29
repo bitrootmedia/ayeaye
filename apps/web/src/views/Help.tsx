@@ -236,9 +236,13 @@ export default function Help() {
                 <strong>Intake</strong>
               </Link>{" "}
               (in the rail, near Sparks) turns a loose list into tasks. Paste whatever you have —
-              notes from a meeting, a week&rsquo;s worth of things to do — one thing per line.
-              Indent a line under another to make it that task&rsquo;s description, or write
-              &ldquo;Title — detail&rdquo; on one line. Bullets and numbering are fine.
+              notes from a meeting, a week&rsquo;s worth of things to do. A short list becomes
+              one task per line. To give a task a description, put it under the title and
+              separate tasks with a line of dashes (<code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">---</code>)
+              or a couple of empty lines; an indented line, or a sentence under a title, is
+              read as description too. The grouping is a best guess — on the review screen
+              each row can be <em>merged into the task above</em> or <em>split</em> into
+              separate tasks with one click.
             </p>
             <p>
               <strong>Sort into tasks</strong> proposes, for every line, which organisation and

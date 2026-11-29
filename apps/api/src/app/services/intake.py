@@ -158,37 +158,197 @@ def _shorten(title: str, description: str | None) -> tuple[str, str | None]:
     return head, "\n".join(p for p in (rest, description) if p) or None
 
 
-def parse(text: str) -> list[Item]:
-    """One item per unindented line; indented lines under it are its detail.
+# A line that is only punctuation — `---`, `***`, `===`, `___`, `~~~` — is a
+# divider somebody drew between two things.
+_SEPARATOR = re.compile(r"^\s*(?:[-=_*~#•·+]\s*){3,}$")
+# A line this long, following an item, is a sentence about it rather than a
+# task of its own: titles people write in a list are short. From
+# `SENTENCE_LENGTH` a line that reads as a sentence — a comma, a full stop —
+# is too: "Users on Safari get logged out, probably the cookie." is about the
+# line above it.
+PROSE_LENGTH = 120
+SENTENCE_LENGTH = 45
 
-    Pure — `test_intake_rules.py` pins every shape. Bullets, numbers and
-    checkbox brackets are stripped; a blank line ends an item's detail; a
-    spaced dash or pipe splits a line into title and detail.
-    """
+
+def _reads_as_sentence(text: str) -> bool:
+    """Finished like a sentence. A comma alone isn't enough — "Renew the
+    passbolt, leadflow and geotool certs" is a title with a list in it."""
+    return ". " in text or text.endswith((".", "!", "?"))
+
+
+def _is_bullet(line: str) -> bool:
+    return bool(_BULLET.match(line))
+
+
+def _title_line(raw: str) -> tuple[str, str | None]:
+    """One line as a title, split on a spaced dash or pipe."""
+    body = _strip_bullet(raw)
+    parts = _SPLIT.split(body, maxsplit=1)
+    title = parts[0].strip()
+    description = parts[1].strip() if len(parts) > 1 and parts[1].strip() else None
+    if not title:
+        return description or body, None
+    return title, description
+
+
+def _dedent(lines: list[str]) -> str:
+    """The description as written — bullets kept, so it renders as the list
+    it was — with the common indentation and surrounding blank lines gone."""
+    while lines and not lines[0].strip():
+        lines = lines[1:]
+    while lines and not lines[-1].strip():
+        lines = lines[:-1]
+    indents = [len(x) - len(x.lstrip()) for x in lines if x.strip()]
+    cut = min(indents) if indents else 0
+    return "\n".join(x[cut:].rstrip() for x in lines)
+
+
+def _line_items(lines: list[str]) -> list[Item]:
+    """One item per line. An indented line, a long sentence, or a line
+    carrying on in lower case, under an item, is that item's detail rather
+    than an item of its own."""
     items: list[Item] = []
     current: Item | None = None
-    for raw in (text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+    for raw in lines:
         if not raw.strip():
             current = None
             continue
         indented = raw[:1] in (" ", "\t")
-        if indented and current is not None:
-            detail = _strip_bullet(raw)
+        text = raw.strip()
+        prose = (
+            not _is_bullet(raw)
+            and (
+                len(text) >= PROSE_LENGTH
+                # Lower case carrying on under a capitalised title — but in a list
+                # written all in lower case ("buy milk", "call mom") it's a sibling.
+                or (text[:1].islower() and current is not None and current.title[:1].isupper())
+                or (len(text) >= SENTENCE_LENGTH and _reads_as_sentence(text))
+            )
+        )
+        if current is not None and (indented or prose):
+            detail = _strip_bullet(raw) if indented else raw.strip()
             current.description = (
                 f"{current.description}\n{detail}" if current.description else detail
             )
             current.line = f"{current.line}\n{raw.strip()}"
             continue
-        body = _strip_bullet(raw)
-        if not body:
+        if not _strip_bullet(raw):
             continue
-        parts = _SPLIT.split(body, maxsplit=1)
-        title = parts[0].strip()
-        description = parts[1].strip() if len(parts) > 1 and parts[1].strip() else None
-        if not title:
-            title, description = description or body, None
+        title, description = _title_line(raw)
         current = Item(title=title, description=description, line=raw.strip())
         items.append(current)
+    return items
+
+
+def _is_list(block: list[str]) -> bool:
+    """Every line a bullet at the same depth: a list of things, not a thing
+    with notes under it."""
+    lines = [x for x in block if x.strip()]
+    if len(lines) < 2 or not all(_is_bullet(x) for x in lines):
+        return False
+    return len({len(x) - len(x.lstrip()) for x in lines}) == 1
+
+
+# Under a title, a line that is long or reads as a sentence is about the
+# title rather than a sibling of it.
+DESCRIPTIVE_LENGTH = 70
+
+
+def _looks_like_detail(line: str, title: str) -> bool:
+    title_is_bullet = _is_bullet(title)
+    text = line.strip()
+    return (
+        line[:1] in (" ", "\t")
+        or (_is_bullet(line) and not title_is_bullet)
+        or len(text) >= DESCRIPTIVE_LENGTH
+        or (text[:1].islower() and _strip_bullet(title)[:1].isupper())
+        or text.endswith((".", "!", "?", ":", ","))
+    )
+
+
+def _is_note(block: list[str]) -> bool:
+    """A title with something written about it, as opposed to a few short
+    lines that happen to sit together: at least one line after the first
+    reads as detail."""
+    lines = [x for x in block if x.strip()]
+    if len(lines) < 2 or _is_list(block):
+        return False
+    return any(_looks_like_detail(x, lines[0]) for x in lines[1:])
+
+
+def _block_items(block: list[str]) -> list[Item]:
+    """A block is one task — its first line the title, the rest the
+    description — unless it is a plain list, which is one task per line."""
+    lines = [x for x in block if x.strip()]
+    if not lines:
+        return []
+    if len(lines) == 1 or _is_list(block):
+        return _line_items(block)
+    first = next(i for i, x in enumerate(block) if x.strip())
+    title, inline = _title_line(block[first])
+    rest = _dedent(block[first + 1 :])
+    description = "\n".join(p for p in (inline, rest) if p) or None
+    raw = "\n".join(x.rstrip() for x in block).strip("\n")
+    return [Item(title=title, description=description, line=raw.strip())]
+
+
+def _split(lines: list[str], is_break) -> list[list[str]]:
+    blocks: list[list[str]] = [[]]
+    for i, line in enumerate(lines):
+        if is_break(i, line):
+            blocks.append([])
+        else:
+            blocks[-1].append(line)
+    return [b for b in blocks if any(x.strip() for x in b)]
+
+
+def parse(text: str) -> list[Item]:
+    """Where one task ends and the next begins, best guess. Pure —
+    `test_intake_rules.py` pins every shape.
+
+    1. **A divider or two blank lines in a row** means the person grouped
+       things: each group is one task, its first line the title and the rest
+       the description.
+    2. **Otherwise single blank lines** are weaker evidence, so each paragraph
+       is judged on its own: a title followed by something that reads as
+       detail (a sentence, a long line, a bullet under a plain line, an
+       indent) is one task; a few short lines together are still a list.
+    3. **Otherwise it's a list**: one task per line, an indented line or a
+       long sentence under one being its detail.
+
+    A group that is nothing but bullets is a list either way, not a task
+    with notes. Bullets, numbers and checkboxes come off titles; a spaced
+    dash or pipe splits a title line into title and detail.
+    """
+    lines = (text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
+
+    def blank_run(i: int, line: str) -> bool:
+        # The second (and any further) blank line of a run.
+        return not line.strip() and i > 0 and not lines[i - 1].strip()
+
+    strong = any(_SEPARATOR.match(x) for x in lines) or any(
+        blank_run(i, x) for i, x in enumerate(lines)
+    )
+    if strong:
+        blocks = _split(
+            lines,
+            lambda i, x: bool(_SEPARATOR.match(x)) or blank_run(i, x),
+        )
+        items = [item for block in blocks for item in _block_items(block)]
+    else:
+        # A single blank line is weaker evidence than a divider, so each
+        # paragraph is judged on its own: a title with detail under it is
+        # one task, a few short lines together are still a list.
+        paragraphs = _split(lines, lambda i, x: not x.strip())
+        if len(paragraphs) > 1 and any(_is_note(p) for p in paragraphs):
+            items = [
+                item
+                for p in paragraphs
+                for item in (_block_items(p) if _is_note(p) else _line_items(p))
+            ]
+        else:
+            items = _line_items(lines)
+
     for item in items:
         item.title, item.description = _shorten(item.title, item.description)
         item.line = item.line[:MAX_LINE_LENGTH]
@@ -301,6 +461,9 @@ class Proposal:
     #: Why it was placed where it was — the model's few words, or a sentence
     #: naming the similar task the fallback went by.
     reason: str | None = None
+    #: The model's view that this isn't a task of its own but more about the
+    #: one before it — folded into it by `fold_continuations`.
+    continues: bool = False
 
     @property
     def match(self) -> Candidate | None:
@@ -493,12 +656,15 @@ Decide for every item:
   task's title — if it is that task, say so in duplicate_of instead.
 - description: further detail from the item, or null.
 - reason: a few words on why you placed it there.
+- continues: true when the item is not a task of its own but more detail about the item
+  right before it — a sentence explaining it, a note, a sub-step. The splitting into
+  items was a guess and is often wrong in exactly this way. Otherwise false.
 
 Refer to organisations, projects, people and tasks by their alias ("o1", "p2", "u3",
 "t4"), never by name. Answer with JSON only, exactly this shape, one entry per item, same index:
 {"items": [{"index": 0, "organisation": "o1", "project": null, "priority": "normal",
 "action_required": null, "duplicate_of": null, "title": "...", "description": null,
-"reason": "..."}]}"""
+"reason": "...", "continues": false}]}"""
 
 
 @dataclass
@@ -613,6 +779,18 @@ def build_items(
     return out
 
 
+def _tidied(original: str, proposed: str) -> bool:
+    """A model's title is taken only if it is the same title, tidied: about
+    the same length and mostly the same words. A title that came back longer
+    has had the description folded into it; one that came back different
+    has been rewritten — neither is what it was asked for."""
+    if not proposed:
+        return False
+    if len(proposed) > len(original) * 1.15 + 5:
+        return False
+    return title_similarity(original, proposed) >= 0.6
+
+
 def apply_model_answer(proposals: list[Proposal], answer: dict, aliases: Aliases) -> int:
     """Lay the model's choices over the fallback, keeping only what checks
     out. Pure; returns how many items the model actually placed.
@@ -680,18 +858,42 @@ def apply_model_answer(proposals: list[Proposal], answer: dict, aliases: Aliases
             if copied is not None and _key(title) != _key(proposal.title):
                 if copied.plausible and not copied.closed:
                     proposal.match_task_id = proposal.match_task_id or copied.task_id
-            elif len(title.strip()) <= len(proposal.title) * 1.3 + 10:
-                # Tidied, not grown: a title that came back much longer has
-                # had the description folded into it, which is what the
-                # description is for.
+            elif _tidied(proposal.title, title.strip()):
                 proposal.title = title.strip()[:TITLE_LENGTH]
+        # The person's own description stands; the model only fills one in
+        # when the line had none (it can split "Title — detail" better than
+        # a regex can). Rewording somebody's notes is not sorting them.
         description = entry.get("description")
-        if isinstance(description, str):
-            proposal.description = description.strip() or proposal.description
+        if isinstance(description, str) and not proposal.description:
+            proposal.description = description.strip() or None
         reason = entry.get("reason")
         if isinstance(reason, str) and reason.strip():
             proposal.reason = reason.strip()[:200]
+        proposal.continues = entry.get("continues") is True
     return placed
+
+
+def fold_continuations(proposals: list[Proposal]) -> list[Proposal]:
+    """Fold each item the model said `continues` into the one before it, as
+    description, and number what's left from 0 again. Pure.
+
+    Never the first item (nothing to fold into), never one that matched an
+    existing task — that is a task by definition — and never one that has a
+    description of its own: a title with detail under it was written as a
+    task. A small model folds a sibling into the line above often enough
+    that the guards earn their place.
+    """
+    out: list[Proposal] = []
+    for p in proposals:
+        if p.continues and out and p.match_task_id is None and not p.description:
+            prev = out[-1]
+            prev.description = "\n".join(x for x in (prev.description, p.line) if x)
+            prev.line = f"{prev.line}\n{p.line}"
+            continue
+        out.append(p)
+    for i, p in enumerate(out):
+        p.index = i
+    return out
 
 
 async def _ask_model(
@@ -765,6 +967,7 @@ async def propose(
     ai, ai_error = False, None
     if llm.available():
         ai, ai_error = await _ask_model(proposals, options)
+        proposals = fold_continuations(proposals)
 
     # A line that matched an existing task goes where that task is, whatever
     # placed it: the useful default for it is a comment, and a comment lives

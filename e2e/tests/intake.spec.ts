@@ -57,4 +57,46 @@ test.describe("Intake", () => {
 
     await page.screenshot({ path: "artifacts/shots/intake-done.png", fullPage: true });
   });
+
+  test("a divider groups a title with its description, and merge/split fix a wrong guess", async ({
+    page,
+  }) => {
+    await signUp(page, uniqueEmail("intake-groups"));
+    const stamp = Date.now();
+    await createOrg(page, `Ropewalk ${stamp}`);
+
+    await page.goto("/intake");
+    await page
+      .getByLabel("Your list")
+      .fill(
+        [
+          `Rig the new halyards ${stamp}`,
+          "The old ones chafed through at the masthead. Use the 10mm.",
+          "Check the sheaves while up there.",
+          "---",
+          `Paint the tender ${stamp}`,
+          "---",
+          `Sand the hatch ${stamp}`,
+        ].join("\n"),
+      );
+    await page.getByRole("button", { name: "Sort into tasks" }).click();
+
+    // Three tasks, not seven lines: the sentences are the first one's description.
+    const keep = page.getByRole("checkbox", { name: /^Keep / });
+    await expect(keep).toHaveCount(3, { timeout: 150_000 });
+    await expect(page.getByText("The old ones chafed through at the masthead.")).toBeVisible();
+
+    // Wrong guess the other way: the third is really part of the second.
+    await page.getByRole("button", { name: `Merge “Sand the hatch ${stamp}” into the task above` }).click();
+    await expect(keep).toHaveCount(2);
+
+    // And the first one's two lines were meant as separate tasks after all.
+    await page
+      .getByRole("button", { name: `Split “Rig the new halyards ${stamp}” into separate tasks` })
+      .click();
+    await expect(keep).toHaveCount(4);
+    await expect(page.getByRole("textbox", { name: "Title" }).nth(1)).toHaveValue(
+      "The old ones chafed through at the masthead. Use the 10mm.",
+    );
+  });
 });

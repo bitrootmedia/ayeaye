@@ -2,12 +2,14 @@ import {
   ArrowLeftIcon,
   CheckIcon,
   CopyIcon,
+  CornerLeftUpIcon,
   FlameIcon,
   ListPlusIcon,
   MessageSquareIcon,
   SparklesIcon,
+  SplitIcon,
 } from "lucide-react";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useOutletContext } from "react-router-dom";
 
 import { api, ApiError } from "@/api";
@@ -198,6 +200,8 @@ export default function Intake() {
   const [result, setResult] = useState<ProposeOut | null>(null);
   const [rows, setRows] = useState<Row[]>([]);
   const [outcomes, setOutcomes] = useState<Outcome[]>([]);
+  // Keys for rows made by splitting one — past any index the server sends.
+  const nextKey = useRef(1_000_000);
 
   useEffect(() => writeDraft(text), [text]);
 
@@ -253,6 +257,62 @@ export default function Intake() {
       matchId: candidate.task_id,
       action: "comment",
       organisationId: candidate.organisation_id,
+    });
+  }
+
+  /**
+   * Where one task ends and the next begins is a guess, and the two ways it
+   * goes wrong each get one click. **Merge** folds a row into the one above
+   * — as description, or into the comment if that one is an existing task.
+   */
+  function mergeUp(key: number) {
+    setRows((current) => {
+      const i = current.findIndex((r) => r.key === key);
+      if (i < 1) return current;
+      const row = current[i];
+      const prev = current[i - 1];
+      const text = [row.title, row.description].filter((x) => x.trim()).join("\n");
+      const merged: Row =
+        prev.action === "create"
+          ? {
+              ...prev,
+              description: [prev.description, text].filter((x) => x.trim()).join("\n"),
+              line: `${prev.line}\n${row.line}`,
+              showDetail: true,
+            }
+          : { ...prev, comment: `${prev.comment}\n> ${text.split("\n").join("\n> ")}` };
+      return [...current.slice(0, i - 1), merged, ...current.slice(i + 1)];
+    });
+  }
+
+  /** **Split** turns each line of a row's description into a task of its
+   *  own, filed where the row was. */
+  function split(key: number) {
+    setRows((current) => {
+      const i = current.findIndex((r) => r.key === key);
+      if (i < 0) return current;
+      const row = current[i];
+      const parts = row.description
+        .split("\n")
+        .map((l) => l.replace(/^\s*(?:[-*•·]|\d{1,3}[.)]|\[[ xX]?\])\s+/, "").trim())
+        .filter(Boolean);
+      if (parts.length === 0) return current;
+      const born = parts.map(
+        (title): Row => ({
+          ...row,
+          key: nextKey.current++,
+          title,
+          description: "",
+          line: title,
+          candidates: [],
+          matchId: null,
+          reason: null,
+          showDetail: false,
+          error: null,
+        }),
+      );
+      const head: Row = { ...row, description: "", showDetail: false };
+      return [...current.slice(0, i), head, ...born, ...current.slice(i + 1)];
     });
   }
 
@@ -332,7 +392,8 @@ export default function Intake() {
     <div className="flex flex-col gap-6">
       <PageHeader
         title="Intake"
-        description="Paste a list — one thing per line, details indented underneath. It's sorted into
+        description="Paste your notes. One task per line, or separate tasks with a line (---) or a
+          couple of empty lines and anything under a title becomes its description. It's sorted into
           your organisations and projects for you to check, and nothing is created until you save."
         actions={
           phase === "review" || phase === "saving" ? (
@@ -358,16 +419,14 @@ export default function Intake() {
             }}
             disabled={phase === "sorting"}
             placeholder={
-              "Renew the passbolt certificate\nLeadflow: celery workers stuck again — restart and find out why\nAsk Anna for the Q1 invoices\n  - both companies\n  - before Friday"
+              "Renew the passbolt certificate\n---\nLeadflow: celery workers stuck again\nThey stop picking up jobs after a deploy. Restart them and find out why.\n---\nAsk Anna for the Q1 invoices\n- both companies\n- before Friday"
             }
             className="min-h-72 font-mono text-sm"
             autoFocus
           />
           <div className="flex items-center justify-between gap-4">
             <span className="text-xs text-muted-foreground">
-              {text.trim()
-                ? `${plural(text.split("\n").filter((l) => l.trim() && !/^\s/.test(l)).length, "line")} · ⌘↵ to sort`
-                : "Saved as you type, in this browser only."}
+              {text.trim() ? "⌘↵ to sort" : "Saved as you type, in this browser only."}
             </span>
             <Button onClick={() => void sort()} disabled={!text.trim() || phase === "sorting"}>
               {phase === "sorting" ? <Spinner /> : <SparklesIcon />}
@@ -384,10 +443,16 @@ export default function Intake() {
             <p className="text-sm text-muted-foreground">Nothing left in the list.</p>
           ) : (
             <ul className="flex flex-col gap-3">
-              {rows.map((row) => (
+              {rows.map((row, i) => (
                 <RowCard
                   key={row.key}
                   row={row}
+                  onMergeUp={i > 0 ? () => mergeUp(row.key) : undefined}
+                  onSplit={
+                    row.action === "create" && row.description.trim()
+                      ? () => split(row.key)
+                      : undefined
+                  }
                   orgs={result.organisations}
                   disabled={phase === "saving"}
                   onPatch={(change) => patch(row.key, change)}
@@ -461,8 +526,14 @@ function RowCard({
   onPatch,
   onMove,
   onMatch,
+  onMergeUp,
+  onSplit,
 }: {
   row: Row;
+  /** Absent on the first row — there's nothing above it. */
+  onMergeUp?: () => void;
+  /** Absent when there's no description to split. */
+  onSplit?: () => void;
   orgs: OrgOption[];
   disabled: boolean;
   onPatch: (change: Partial<Row>) => void;
@@ -518,7 +589,42 @@ function RowCard({
                 >
                   {row.showDetail ? "Hide details" : row.description ? "Details" : "Add details"}
                 </Button>
+                {onSplit && (
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    onClick={onSplit}
+                    disabled={disabled || !row.keep}
+                    aria-label={`Split “${row.title}” into separate tasks`}
+                    title="Each line of the description becomes a task of its own"
+                  >
+                    <SplitIcon />
+                  </Button>
+                )}
+                {onMergeUp && (
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    onClick={onMergeUp}
+                    disabled={disabled}
+                    aria-label={`Merge “${row.title}” into the task above`}
+                    title="Not a task of its own — make it part of the one above"
+                  >
+                    <CornerLeftUpIcon />
+                  </Button>
+                )}
               </div>
+              {!row.showDetail && row.description.trim() && (
+                // The description, visible without a click: whether the
+                // lines were grouped right is the first thing to check.
+                <button
+                  type="button"
+                  onClick={() => onPatch({ showDetail: true })}
+                  className="line-clamp-3 text-left text-sm whitespace-pre-line text-muted-foreground hover:text-foreground"
+                >
+                  {row.description}
+                </button>
+              )}
               {row.showDetail && (
                 <Textarea
                   value={row.description}
